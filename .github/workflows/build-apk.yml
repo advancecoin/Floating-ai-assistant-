@@ -26,9 +26,13 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Install & Add Android Platform
+      - name: Install deps & build web assets
         run: |
           npm install
+          npm run build
+
+      - name: Add & sync Capacitor Android
+        run: |
           npx cap add android
           npx cap sync android
 
@@ -37,157 +41,162 @@ jobs:
           PKG_DIR="android/app/src/main/java/com/floatingai/app"
           mkdir -p "$PKG_DIR"
 
-          cat << 'EOF' > "$PKG_DIR/FloatingAIService.kt"
-          package com.floatingai.app
+          cat << 'EOF' > "$PKG_DIR/FloatingAIService.java"
+          package com.floatingai.app;
 
-          import android.app.*
-          import android.content.Context
-          import android.content.Intent
-          import android.graphics.Color
-          import android.graphics.PixelFormat
-          import android.os.Build
-          import android.os.IBinder
-          import android.view.*
-          import android.webkit.WebChromeClient
-          import android.webkit.WebView
-          import android.webkit.WebViewClient
-          import android.widget.FrameLayout
-          import android.widget.TextView
+          import android.app.Notification;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.Service;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.pm.ServiceInfo;
+          import android.graphics.Color;
+          import android.graphics.PixelFormat;
+          import android.os.Build;
+          import android.os.IBinder;
+          import android.view.Gravity;
+          import android.view.MotionEvent;
+          import android.view.WindowManager;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          import android.widget.FrameLayout;
+          import android.widget.TextView;
+          import androidx.core.app.NotificationCompat;
 
-          class FloatingAIService : Service() {
-              private lateinit var windowManager: WindowManager
-              private var bubbleView: TextView? = null
-              private var popupView: FrameLayout? = null
-              private var isExpanded = false
+          public class FloatingAIService extends Service {
+              private WindowManager windowManager;
+              private TextView bubbleView;
+              private FrameLayout popupView;
+              private boolean isExpanded = false;
 
-              override fun onBind(intent: Intent?): IBinder? = null
+              @Override
+              public IBinder onBind(Intent intent) { return null; }
 
-              override fun onCreate() {
-                  super.onCreate()
-                  startForegroundNotification()
-                  windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-                  showBubble()
+              @Override
+              public void onCreate() {
+                  super.onCreate();
+                  startForegroundNotification();
+                  windowManager = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+                  showBubble();
               }
 
-              private fun startForegroundNotification() {
-                  val channelId = "floating_ai_channel"
+              private void startForegroundNotification() {
+                  String channelId = "floating_ai_channel";
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      val channel = NotificationChannel(channelId, "Floating AI Assistant", NotificationManager.IMPORTANCE_LOW)
-                      getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+                      NotificationChannel channel = new NotificationChannel(
+                              channelId, "Floating AI Assistant", NotificationManager.IMPORTANCE_LOW);
+                      getSystemService(NotificationManager.class).createNotificationChannel(channel);
                   }
-                  val notif = Notification.Builder(this, channelId)
-                      .setContentTitle("Floating AI Active")
-                      .setContentText("Tap the floating bubble anywhere to ask AI")
-                      .setSmallIcon(android.R.drawable.ic_dialog_info)
-                      .build()
-                  startForeground(101, notif)
+                  Notification notif = new NotificationCompat.Builder(this, channelId)
+                          .setContentTitle("Floating AI Active")
+                          .setContentText("Tap the floating bubble anywhere to ask AI")
+                          .setSmallIcon(android.R.drawable.ic_dialog_info)
+                          .build();
+
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                      startForeground(101, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+                  } else {
+                      startForeground(101, notif);
+                  }
               }
 
-              private fun overlayType(): Int {
-                  return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-                      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                  else
-                      WindowManager.LayoutParams.TYPE_PHONE
+              private int overlayType() {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                      return WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
+                  return WindowManager.LayoutParams.TYPE_PHONE;
               }
 
-              private fun showBubble() {
-                  val bubble = TextView(this).apply {
-                      text = "🤖"
-                      textSize = 26f
-                      gravity = Gravity.CENTER
-                      setBackgroundColor(Color.parseColor("#22C55E"))
-                      setPadding(24, 18, 24, 18)
-                  }
+              private void showBubble() {
+                  final TextView bubble = new TextView(this);
+                  bubble.setText("🤖");
+                  bubble.setTextSize(26f);
+                  bubble.setGravity(Gravity.CENTER);
+                  bubble.setBackgroundColor(Color.parseColor("#22C55E"));
+                  bubble.setPadding(24, 18, 24, 18);
 
-                  val params = WindowManager.LayoutParams(
-                      WindowManager.LayoutParams.WRAP_CONTENT,
-                      WindowManager.LayoutParams.WRAP_CONTENT,
-                      overlayType(),
-                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-                      PixelFormat.TRANSLUCENT
-                  ).apply {
-                      gravity = Gravity.TOP or Gravity.START
-                      x = 40
-                      y = 300
-                  }
+                  final WindowManager.LayoutParams params = new WindowManager.LayoutParams(
+                          WindowManager.LayoutParams.WRAP_CONTENT,
+                          WindowManager.LayoutParams.WRAP_CONTENT,
+                          overlayType(),
+                          WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                          PixelFormat.TRANSLUCENT);
+                  params.gravity = Gravity.TOP | Gravity.START;
+                  params.x = 40;
+                  params.y = 300;
 
-                  var initialX = 0
-                  var initialY = 0
-                  var initialTouchX = 0f
-                  var initialTouchY = 0f
+                  final int[] initial = new int[2];
+                  final float[] touch = new float[2];
 
-                  bubble.setOnTouchListener { _, event ->
-                      when (event.action) {
-                          MotionEvent.ACTION_DOWN -> {
-                              initialX = params.x
-                              initialY = params.y
-                              initialTouchX = event.rawX
-                              initialTouchY = event.rawY
-                              true
-                          }
-                          MotionEvent.ACTION_MOVE -> {
-                              params.x = initialX + (event.rawX - initialTouchX).toInt()
-                              params.y = initialY + (event.rawY - initialTouchY).toInt()
-                              windowManager.updateViewLayout(bubble, params)
-                              true
-                          }
-                          MotionEvent.ACTION_UP -> {
-                              if (Math.abs(event.rawX - initialTouchX) < 12 && Math.abs(event.rawY - initialTouchY) < 12) {
-                                  togglePopup()
+                  bubble.setOnTouchListener((v, event) -> {
+                      switch (event.getAction()) {
+                          case MotionEvent.ACTION_DOWN:
+                              initial[0] = params.x;
+                              initial[1] = params.y;
+                              touch[0] = event.getRawX();
+                              touch[1] = event.getRawY();
+                              return true;
+                          case MotionEvent.ACTION_MOVE:
+                              params.x = initial[0] + (int)(event.getRawX() - touch[0]);
+                              params.y = initial[1] + (int)(event.getRawY() - touch[1]);
+                              windowManager.updateViewLayout(bubble, params);
+                              return true;
+                          case MotionEvent.ACTION_UP:
+                              if (Math.abs(event.getRawX() - touch[0]) < 12 &&
+                                  Math.abs(event.getRawY() - touch[1]) < 12) {
+                                  togglePopup();
                               }
-                              true
-                          }
-                          else -> false
+                              return true;
+                          default:
+                              return false;
                       }
-                  }
+                  });
 
-                  bubbleView = bubble
-                  windowManager.addView(bubble, params)
+                  bubbleView = bubble;
+                  windowManager.addView(bubble, params);
               }
 
-              private fun togglePopup() {
+              private void togglePopup() {
                   if (isExpanded) {
-                      popupView?.let { windowManager.removeView(it) }
-                      popupView = null
-                      isExpanded = false
-                      return
+                      if (popupView != null) windowManager.removeView(popupView);
+                      popupView = null;
+                      isExpanded = false;
+                      return;
                   }
 
-                  val container = FrameLayout(this).apply {
-                      setBackgroundColor(Color.parseColor("#0F172A"))
-                      setPadding(8, 8, 8, 8)
-                  }
+                  FrameLayout container = new FrameLayout(this);
+                  container.setBackgroundColor(Color.parseColor("#0F172A"));
+                  container.setPadding(8, 8, 8, 8);
 
-                  val webView = WebView(this).apply {
-                      settings.javaScriptEnabled = true
-                      settings.domStorageEnabled = true
-                      settings.mediaPlaybackRequiresUserGesture = false
-                      webViewClient = WebViewClient()
-                      webChromeClient = WebChromeClient()
-                      loadUrl("file:///android_asset/public/index.html?mode=overlay")
-                  }
-                  container.addView(webView)
+                  WebView webView = new WebView(this);
+                  webView.getSettings().setJavaScriptEnabled(true);
+                  webView.getSettings().setDomStorageEnabled(true);
+                  webView.getSettings().setMediaPlaybackRequiresUserGesture(false);
+                  webView.setWebViewClient(new WebViewClient());
+                  webView.setWebChromeClient(new WebChromeClient());
+                  webView.loadUrl("file:///android_asset/public/index.html?mode=overlay");
+                  container.addView(webView);
 
-                  val dm = resources.displayMetrics
-                  val params = WindowManager.LayoutParams(
-                      (dm.widthPixels * 0.88).toInt(),
-                      (dm.heightPixels * 0.52).toInt(),
-                      overlayType(),
-                      WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-                      PixelFormat.TRANSLUCENT
-                  ).apply {
-                      gravity = Gravity.CENTER
-                  }
+                  android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+                  WindowManager.LayoutParams params = new WindowManager.LayoutParams(
+                          (int)(dm.widthPixels * 0.88),
+                          (int)(dm.heightPixels * 0.52),
+                          overlayType(),
+                          WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                          PixelFormat.TRANSLUCENT);
+                  params.gravity = Gravity.CENTER;
 
-                  popupView = container
-                  windowManager.addView(container, params)
-                  isExpanded = true
+                  popupView = container;
+                  windowManager.addView(container, params);
+                  isExpanded = true;
               }
 
-              override fun onDestroy() {
-                  super.onDestroy()
-                  bubbleView?.let { windowManager.removeView(it) }
-                  popupView?.let { windowManager.removeView(it) }
+              @Override
+              public void onDestroy() {
+                  super.onDestroy();
+                  if (bubbleView != null) windowManager.removeView(bubbleView);
+                  if (popupView != null) windowManager.removeView(popupView);
               }
           }
           EOF
@@ -234,8 +243,51 @@ jobs:
           }
           EOF
 
-          sed -i 's/<application/<uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" \/><uses-permission android:name="android.permission.FOREGROUND_SERVICE" \/><uses-permission android:name="android.permission.CAMERA" \/><application android:usesCleartextTraffic="true"/' android/app/src/main/AndroidManifest.xml
-          sed -i 's/<\/application>/<service android:name=".FloatingAIService" android:exported="false" \/><\/application>/' android/app/src/main/AndroidManifest.xml
+          # Patch manifest safely with Python
+          python3 - << 'PYEOF'
+          import xml.etree.ElementTree as ET
+
+          path = "android/app/src/main/AndroidManifest.xml"
+          tree = ET.parse(path)
+          root = tree.getroot()
+
+          ns = "http://schemas.android.com/apk/res/android"
+          ET.register_namespace("android", ns)
+
+          def has_perm(name):
+              return any(
+                  el.tag == "uses-permission"
+                  and el.get("{%s}name" % ns) == name
+                  for el in root
+              )
+
+          for perm in [
+              "android.permission.SYSTEM_ALERT_WINDOW",
+              "android.permission.FOREGROUND_SERVICE",
+              "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
+              "android.permission.CAMERA",
+          ]:
+              if not has_perm(perm):
+                  el = ET.Element("uses-permission")
+                  el.set("{%s}name" % ns, perm)
+                  root.insert(0, el)
+
+          app = root.find("application")
+          if app is not None:
+              app.set("{%s}usesCleartextTraffic" % ns, "true")
+              exists = any(
+                  el.tag == "service"
+                  and el.get("{%s}name" % ns) == ".FloatingAIService"
+                  for el in app
+              )
+              if not exists:
+                  svc = ET.SubElement(app, "service")
+                  svc.set("{%s}name" % ns, ".FloatingAIService")
+                  svc.set("{%s}exported" % ns, "false")
+                  svc.set("{%s}foregroundServiceType" % ns, "specialUse")
+
+          tree.write(path, encoding="utf-8", xml_declaration=True)
+          PYEOF
 
       - name: Build Debug APK
         run: |
