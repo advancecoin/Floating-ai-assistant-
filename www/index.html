@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>Floating AI Vision</title>
+  <script src="https://jsdelivr.net"></script>
+  <script src="https://jsdelivr.net"></script>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, sans-serif; }
+    body { margin: 0; background: #090d16; color: #f8fafc; padding: 10px; font-size: 14px; }
+    .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+    .tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+    .tabs button { flex: 1; padding: 8px; border-radius: 8px; border: none; background: #1e293b; color: #cbd5e1; font-weight: bold; }
+    .tabs button.active { background: #22c55e; color: #052e16; }
+    .card { background: #131b2e; padding: 10px; border-radius: 10px; margin-bottom: 8px; }
+    textarea, input, button { width: 100%; padding: 9px; border-radius: 8px; border: none; font-size: 13px; }
+    textarea, input { background: #1e293b; color: #fff; margin-bottom: 6px; }
+    button.primary { background: #22c55e; color: #052e16; font-weight: bold; }
+    button.sec { background: #3b82f6; color: #fff; font-weight: bold; margin-top: 4px; }
+    #chatLog { max-height: 170px; overflow-y: auto; margin-bottom: 8px; }
+    .msg { padding: 7px 9px; border-radius: 8px; margin-bottom: 5px; background: #1e293b; line-height: 1.4; }
+    .msg.user { background: #14532d; text-align: right; }
+    .cam-wrap { position: relative; width: 100%; border-radius: 10px; overflow: hidden; background: #000; }
+    video, canvas.overlay { width: 100%; display: block; }
+    canvas.overlay { position: absolute; top: 0; left: 0; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <div class="top">
+    <strong>🤖 Floating AI & Vision</strong>
+    <span id="status" style="font-size:11px;color:#4ade80;">Overlay Ready</span>
+  </div>
+
+  <div class="tabs">
+    <button id="tChat" class="active" onclick="switchTab('chat')">💬 AI Chat</button>
+    <button id="tCam" onclick="switchTab('cam')">📷 Track Object</button>
+    <button id="tCfg" onclick="switchTab('cfg')">⚙️ API / Save</button>
+  </div>
+
+  <div id="tabChat" class="card">
+    <div id="chatLog">
+      <div class="msg">Hi! Minimize the app—my floating 🤖 bubble stays on top of every screen. Ask me anything!</div>
+    </div>
+    <textarea id="promptInput" rows="2" placeholder="Ask a question or paste copied screen text..."></textarea>
+    <button class="primary" onclick="askAI()">Ask AI Now</button>
+  </div>
+
+  <div id="tabCam" class="card" style="display:none;">
+    <div class="cam-wrap">
+      <video id="camVideo" autoplay playsinline muted></video>
+      <canvas id="camCanvas" class="overlay"></canvas>
+    </div>
+    <div id="detList" style="margin:6px 0;font-size:12px;color:#38bdf8;">Tap Start Camera to identify objects...</div>
+    <button class="primary" onclick="startCamera()">🎥 Start Live Object Tracker</button>
+    <button class="sec" onclick="snapCamera()">📸 Save Frame Snapshot</button>
+  </div>
+
+  <div id="tabCfg" class="card" style="display:none;">
+    <label style="font-size:11px;color:#94a3b8;">GEMINI API KEY (Optional for custom AI)</label>
+    <input id="apiKeyInput" type="password" placeholder="Paste Gemini API Key (AIza...)" onchange="saveSettings()">
+    <label style="font-size:11px;color:#94a3b8;">SCREENSHOT UPLOAD SERVER URL (Optional)</label>
+    <input id="serverUrlInput" placeholder="http://your-server.com" onchange="saveSettings()">
+    <button class="primary" onclick="saveSettings()">Save Settings</button>
+  </div>
+
+  <script>
+    let model = null;
+    let tracking = false;
+
+    document.getElementById("apiKeyInput").value = localStorage.getItem("ai_api_key") || "";
+    document.getElementById("serverUrlInput").value = localStorage.getItem("ai_server_url") || "";
+
+    function saveSettings() {
+      localStorage.setItem("ai_api_key", document.getElementById("apiKeyInput").value.trim());
+      localStorage.setItem("ai_server_url", document.getElementById("serverUrlInput").value.trim());
+      alert("Settings saved!");
+    }
+
+    function switchTab(t) {
+      ["chat", "cam", "cfg"].forEach(k => {
+        document.getElementById("tab" + k[0].toUpperCase() + k.slice(1)).style.display = (k === t) ? "block" : "none";
+      });
+      document.getElementById("tChat").classList.toggle("active", t === "chat");
+      document.getElementById("tCam").classList.toggle("active", t === "cam");
+      document.getElementById("tCfg").classList.toggle("active", t === "cfg");
+    }
+
+    function addMsg(text, isUser = false) {
+      const log = document.getElementById("chatLog");
+      const div = document.createElement("div");
+      div.className = "msg" + (isUser ? " user" : "");
+      div.innerText = text;
+      log.appendChild(div);
+      log.scrollTop = log.scrollHeight;
+    }
+
+    async function askAI() {
+      const input = document.getElementById("promptInput");
+      const q = input.value.trim();
+      if (!q) return;
+      input.value = "";
+      addMsg(q, true);
+
+      const apiKey = localStorage.getItem("ai_api_key");
+      try {
+        if (apiKey && apiKey.startsWith("AIza")) {
+          const res = await fetch(`https://googleapis.com{apiKey}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ contents: [{ parts: [{ text: q }] }] })
+          });
+          const data = await res.json();
+          const reply = data?.candidates?.[0]?.content?.parts?.[0]?.text || "No response received.";
+          addMsg(reply);
+        } else {
+          const res = await fetch("https://pollinations.ai" + encodeURIComponent(q));
+          const reply = await res.text();
+          addMsg(reply);
+        }
+      } catch (e) {
+        addMsg("Network error: check internet or API key in Settings.");
+      }
+    }
+
+    async function startCamera() {
+      const video = document.getElementById("camVideo");
+      const detList = document.getElementById("detList");
+      detList.innerText = "Loading AI Object Vision model...";
+
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+      video.srcObject = stream;
+      await video.play();
+
+      if (!model) model = await cocoSsd.load();
+      detList.innerText = "Tracking objects live...";
+      tracking = true;
+      detectFrame();
+    }
+
+    async function detectFrame() {
+      if (!tracking) return;
+      const video = document.getElementById("camVideo");
+      const canvas = document.getElementById("camCanvas");
+      const ctx = canvas.getContext("2d");
+
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+
+      const preds = await model.detect(video);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      const names = [];
+      preds.forEach(p => {
+        if (p.score < 0.5) return;
+        const [x, y, w, h] = p.bbox;
+        ctx.strokeStyle = "#22c55e";
+        ctx.lineWidth = 4;
+        ctx.strokeRect(x, y, w, h);
+
+        ctx.fillStyle = "#22c55e";
+        const label = `${p.class} (${Math.round(p.score * 100)}%)`;
+        ctx.fillRect(x, Math.max(0, y - 26), ctx.measureText(label).width + 16, 26);
+        ctx.fillStyle = "#052e16";
+        ctx.font = "bold 16px system-ui";
+        ctx.fillText(label, x + 6, Math.max(18, y - 7));
+        names.push(label);
+      });
+
+      document.getElementById("detList").innerText = names.length ? "Detected: " + names.join(", ") : "Scanning scene...";
+      requestAnimationFrame(detectFrame);
+    }
+
+    function snapCamera() {
+      const video = document.getElementById("camVideo");
+      if (!video.videoWidth) return alert("Start camera first!");
+      const c = document.createElement("canvas");
+      c.width = video.videoWidth;
+      c.height = video.videoHeight;
+      c.getContext("2d").drawImage(video, 0, 0);
+      const a = document.createElement("a");
+      a.href = c.toDataURL("image/png");
+      a.download = `ai-object-${Date.now()}.png`;
+      a.click();
+    }
+  </script>
+</body>
+</html>
