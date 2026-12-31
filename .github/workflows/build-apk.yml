@@ -1,0 +1,250 @@
+name: Build Floating AI Assistant APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install & Add Android Platform
+        run: |
+          npm install
+          npx cap add android
+          npx cap sync android
+
+      - name: Inject Native Floating Overlay Service
+        run: |
+          PKG_DIR="android/app/src/main/java/com/floatingai/app"
+          mkdir -p "$PKG_DIR"
+
+          cat << 'EOF' > "$PKG_DIR/FloatingAIService.kt"
+          package com.floatingai.app
+
+          import android.app.*
+          import android.content.Context
+          import android.content.Intent
+          import android.graphics.Color
+          import android.graphics.PixelFormat
+          import android.os.Build
+          import android.os.IBinder
+          import android.view.*
+          import android.webkit.WebChromeClient
+          import android.webkit.WebView
+          import android.webkit.WebViewClient
+          import android.widget.FrameLayout
+          import android.widget.TextView
+
+          class FloatingAIService : Service() {
+              private lateinit var windowManager: WindowManager
+              private var bubbleView: TextView? = null
+              private var popupView: FrameLayout? = null
+              private var isExpanded = false
+
+              override fun onBind(intent: Intent?): IBinder? = null
+
+              override fun onCreate() {
+                  super.onCreate()
+                  startForegroundNotification()
+                  windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                  showBubble()
+              }
+
+              private fun startForegroundNotification() {
+                  val channelId = "floating_ai_channel"
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      val channel = NotificationChannel(channelId, "Floating AI Assistant", NotificationManager.IMPORTANCE_LOW)
+                      getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+                  }
+                  val notif = Notification.Builder(this, channelId)
+                      .setContentTitle("Floating AI Active")
+                      .setContentText("Tap the floating bubble anywhere to ask AI")
+                      .setSmallIcon(android.R.drawable.ic_dialog_info)
+                      .build()
+                  startForeground(101, notif)
+              }
+
+              private fun overlayType(): Int {
+                  return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                  else
+                      WindowManager.LayoutParams.TYPE_PHONE
+              }
+
+              private fun showBubble() {
+                  val bubble = TextView(this).apply {
+                      text = "🤖"
+                      textSize = 26f
+                      gravity = Gravity.CENTER
+                      setBackgroundColor(Color.parseColor("#22C55E"))
+                      setPadding(24, 18, 24, 18)
+                  }
+
+                  val params = WindowManager.LayoutParams(
+                      WindowManager.LayoutParams.WRAP_CONTENT,
+                      WindowManager.LayoutParams.WRAP_CONTENT,
+                      overlayType(),
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                      PixelFormat.TRANSLUCENT
+                  ).apply {
+                      gravity = Gravity.TOP or Gravity.START
+                      x = 40
+                      y = 300
+                  }
+
+                  var initialX = 0
+                  var initialY = 0
+                  var initialTouchX = 0f
+                  var initialTouchY = 0f
+
+                  bubble.setOnTouchListener { _, event ->
+                      when (event.action) {
+                          MotionEvent.ACTION_DOWN -> {
+                              initialX = params.x
+                              initialY = params.y
+                              initialTouchX = event.rawX
+                              initialTouchY = event.rawY
+                              true
+                          }
+                          MotionEvent.ACTION_MOVE -> {
+                              params.x = initialX + (event.rawX - initialTouchX).toInt()
+                              params.y = initialY + (event.rawY - initialTouchY).toInt()
+                              windowManager.updateViewLayout(bubble, params)
+                              true
+                          }
+                          MotionEvent.ACTION_UP -> {
+                              if (Math.abs(event.rawX - initialTouchX) < 12 && Math.abs(event.rawY - initialTouchY) < 12) {
+                                  togglePopup()
+                              }
+                              true
+                          }
+                          else -> false
+                      }
+                  }
+
+                  bubbleView = bubble
+                  windowManager.addView(bubble, params)
+              }
+
+              private fun togglePopup() {
+                  if (isExpanded) {
+                      popupView?.let { windowManager.removeView(it) }
+                      popupView = null
+                      isExpanded = false
+                      return
+                  }
+
+                  val container = FrameLayout(this).apply {
+                      setBackgroundColor(Color.parseColor("#0F172A"))
+                      setPadding(8, 8, 8, 8)
+                  }
+
+                  val webView = WebView(this).apply {
+                      settings.javaScriptEnabled = true
+                      settings.domStorageEnabled = true
+                      settings.mediaPlaybackRequiresUserGesture = false
+                      webViewClient = WebViewClient()
+                      webChromeClient = WebChromeClient()
+                      loadUrl("file:///android_asset/public/index.html?mode=overlay")
+                  }
+                  container.addView(webView)
+
+                  val dm = resources.displayMetrics
+                  val params = WindowManager.LayoutParams(
+                      (dm.widthPixels * 0.88).toInt(),
+                      (dm.heightPixels * 0.52).toInt(),
+                      overlayType(),
+                      WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                      PixelFormat.TRANSLUCENT
+                  ).apply {
+                      gravity = Gravity.CENTER
+                  }
+
+                  popupView = container
+                  windowManager.addView(container, params)
+                  isExpanded = true
+              }
+
+              override fun onDestroy() {
+                  super.onDestroy()
+                  bubbleView?.let { windowManager.removeView(it) }
+                  popupView?.let { windowManager.removeView(it) }
+              }
+          }
+          EOF
+
+          cat << 'EOF' > "$PKG_DIR/MainActivity.java"
+          package com.floatingai.app;
+
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.provider.Settings;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+                      Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                              Uri.parse("package:" + getPackageName()));
+                      startActivity(intent);
+                  } else {
+                      startOverlayService();
+                  }
+              }
+
+              @Override
+              protected void onResume() {
+                  super.onResume();
+                  if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)) {
+                      startOverlayService();
+                  }
+              }
+
+              private void startOverlayService() {
+                  Intent svc = new Intent(this, FloatingAIService.class);
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      startForegroundService(svc);
+                  } else {
+                      startService(svc);
+                  }
+              }
+          }
+          EOF
+
+          sed -i 's/<application/<uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" \/><uses-permission android:name="android.permission.FOREGROUND_SERVICE" \/><uses-permission android:name="android.permission.CAMERA" \/><application android:usesCleartextTraffic="true"/' android/app/src/main/AndroidManifest.xml
+          sed -i 's/<\/application>/<service android:name=".FloatingAIService" android:exported="false" \/><\/application>/' android/app/src/main/AndroidManifest.xml
+
+      - name: Build Debug APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FloatingAI-app
+          path: android/app/build/outputs/apk/debug/app-debug.apk
