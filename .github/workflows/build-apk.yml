@@ -34,6 +34,17 @@ jobs:
           npx cap add android
           npx cap sync android
 
+      - name: Configure Android SDK path
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          if [ -z "$SDK" ]; then
+            SDK="$HOME/Android/Sdk"
+          fi
+          echo "Using Android SDK at: $SDK"
+          echo "sdk.dir=$SDK" > android/local.properties
+          echo "ANDROID_HOME=$SDK" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=$SDK" >> $GITHUB_ENV
+
       - name: Inject Native Floating Overlay Service
         run: |
           PKG_DIR="android/app/src/main/java/com/floatingai/app"
@@ -42,8 +53,14 @@ jobs:
           # Remove default Capacitor MainActivity if generated in a different location/package
           find android/app/src/main/java -name "MainActivity.java" -delete
 
-          cat << 'EOF' > "$PKG_DIR/FloatingAIService.java"
-          package com.floatingai.app;
+          # Write Java files with zero leading spaces using Python to avoid YAML/heredoc indentation issues
+          python3 - << 'PYEOF'
+          import os
+
+          pkg_dir = "android/app/src/main/java/com/floatingai/app"
+          os.makedirs(pkg_dir, exist_ok=True)
+
+          service_java = """package com.floatingai.app;
 
           import android.app.Notification;
           import android.app.NotificationChannel;
@@ -203,10 +220,9 @@ jobs:
                   if (popupView != null) windowManager.removeView(popupView);
               }
           }
-          EOF
+          """
 
-          cat << 'EOF' > "$PKG_DIR/MainActivity.java"
-          package com.floatingai.app;
+          main_java = """package com.floatingai.app;
 
           import android.content.Intent;
           import android.net.Uri;
@@ -245,10 +261,15 @@ jobs:
                   }
               }
           }
-          EOF
+          """
 
-          # Patch manifest and ensure package name matches
-          python3 - << 'PYEOF'
+          with open(os.path.join(pkg_dir, "FloatingAIService.java"), "w", encoding="utf-8") as f:
+              f.write(service_java.lstrip())
+
+          with open(os.path.join(pkg_dir, "MainActivity.java"), "w", encoding="utf-8") as f:
+              f.write(main_java.lstrip())
+
+          # Patch AndroidManifest.xml safely
           import xml.etree.ElementTree as ET
 
           path = "android/app/src/main/AndroidManifest.xml"
@@ -298,7 +319,7 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --stacktrace
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
