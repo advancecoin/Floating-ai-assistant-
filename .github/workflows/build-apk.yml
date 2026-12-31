@@ -245,7 +245,7 @@ jobs:
               }
 
               @Override
-              protected void onResume() {
+              pubic void onResume() {
                   super.onResume();
                   if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)) {
                       startOverlayService();
