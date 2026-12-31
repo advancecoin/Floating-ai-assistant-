@@ -15,7 +15,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -24,12 +24,10 @@ jobs:
           java-version: '17'
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
 
-      - name: Install deps & build web assets
-        run: |
-          npm install
-          npm run build
+      - name: Install dependencies
+        run: npm install
 
       - name: Add & sync Capacitor Android
         run: |
@@ -40,6 +38,9 @@ jobs:
         run: |
           PKG_DIR="android/app/src/main/java/com/floatingai/app"
           mkdir -p "$PKG_DIR"
+
+          # Remove default Capacitor MainActivity if generated in a different location/package
+          find android/app/src/main/java -name "MainActivity.java" -delete
 
           cat << 'EOF' > "$PKG_DIR/FloatingAIService.java"
           package com.floatingai.app;
@@ -173,6 +174,9 @@ jobs:
                   webView.getSettings().setJavaScriptEnabled(true);
                   webView.getSettings().setDomStorageEnabled(true);
                   webView.getSettings().setMediaPlaybackRequiresUserGesture(false);
+                  webView.getSettings().setAllowFileAccess(true);
+                  webView.getSettings().setAllowFileAccessFromFileURLs(true);
+                  webView.getSettings().setAllowUniversalAccessFromFileURLs(true);
                   webView.setWebViewClient(new WebViewClient());
                   webView.setWebChromeClient(new WebChromeClient());
                   webView.loadUrl("file:///android_asset/public/index.html?mode=overlay");
@@ -243,7 +247,7 @@ jobs:
           }
           EOF
 
-          # Patch manifest safely with Python
+          # Patch manifest and ensure package name matches
           python3 - << 'PYEOF'
           import xml.etree.ElementTree as ET
 
@@ -266,6 +270,7 @@ jobs:
               "android.permission.FOREGROUND_SERVICE",
               "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
               "android.permission.CAMERA",
+              "android.permission.INTERNET",
           ]:
               if not has_perm(perm):
                   el = ET.Element("uses-permission")
