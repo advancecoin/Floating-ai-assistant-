@@ -1,0 +1,8 @@
+{
+  "appId": "com.floatingai.app",
+  "appName": "Floating AI",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "http"
+  }
+}
